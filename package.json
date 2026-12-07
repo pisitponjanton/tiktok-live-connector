@@ -1,0 +1,33 @@
+{
+  "name": "tiktok-wss-connector",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Standalone experimental TikTok Webcast WSS ingest and local event relay",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node src/capture/chrome-cdp.mjs",
+    "logs:list": "node scripts/logs/manage.mjs list",
+    "logs:latest": "node scripts/logs/manage.mjs latest",
+    "logs:summary": "node scripts/logs/manage.mjs summary",
+    "logs:errors": "node scripts/logs/manage.mjs errors",
+    "logs:inspect": "node scripts/logs/manage.mjs inspect",
+    "listen": "node examples/listen.mjs",
+    "doctor": "node scripts/doctor.mjs"
+  },
+  "dependencies": {
+    "ink": "^8.0.0",
+    "playwright": "^1.65.2",
+    "react": "^19.3.1",
+    "ws": "^8.23.1"
+  },
+  "exports": {
+    ".": "./src/index.mjs",
+    "./decoder": "./src/events/decoder.mjs",
+    "./transport": "./src/transport/event-server.mjs",
+    "./normalize": "./src/events/normalize.mjs"
+  },
+  "license": "MIT"
+}

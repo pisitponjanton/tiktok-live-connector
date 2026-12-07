@@ -1,0 +1,390 @@
+import {findBrowser} from "../platform/browser.mjs";
+import { startEventServer } from "../transport/event-server.mjs";
+import { EventNormalizer } from "../events/normalize.mjs";
+import { decodeFrame, stats } from "../events/decoder.mjs";
+import { config as loggingConfig } from "../config/logging.mjs";
+import { options, validateLiveUrl } from "../config/settings.mjs";
+import { createLogger } from "../logging/logger.mjs";
+import { chromium } from "playwright";
+import { parseWebcastSocket } from "./socket-filter.mjs";
+import { spawn } from "node:child_process";
+import { setTimeout as sleep } from "node:timers/promises";
+import fs from "node:fs";
+import { cleanChrome } from "./process-manager.mjs";
+
+const input = process.argv[2];
+if (!input) {
+  console.error("Usage: npm run start -- USERNAME | @USERNAME | https://www.tiktok.com/@USERNAME/live");
+  process.exit(2);
+}
+let url;
+try { url = validateLiveUrl(input); }
+catch { console.error("Invalid TikTok username or LIVE URL"); process.exit(2); }
+const config = options();
+const silent = process.argv.includes("--silent");
+const logger = createLogger(url.pathname, { settings: {...loggingConfig, console: loggingConfig.console && !silent} });
+let dashboard;
+let navigationStatus;
+const diagnostics = { detected: 0, ignored: 0, frameErrors: 0, scriptErrors: 0, networkFailures: 0, httpFailures: 0 };
+const diagnosticHosts = new Set();
+async function pageDiagnostics() {
+  if (!page || page.isClosed()) return;
+  try {
+    const info = await page.evaluate(() => ({readyState: document.readyState, videoCount: document.querySelectorAll('video').length, videos: Array.from(document.querySelectorAll('video')).slice(0,3).map(v=>({readyState:v.readyState,networkState:v.networkState,paused:v.paused,ended:v.ended,errorCode:v.error?.code ?? null})), visibility: document.visibilityState, hasLoginForm: !!document.querySelector('input[type=password]'), hasChallengeText: /verify you are human|captcha|security verification|access denied|ยืนยันว่าคุณเป็นมนุษย์/i.test(document.body?.innerText || '')}));
+    log('INFO', 'PAGE_DIAGNOSTICS', {headless:config.chromeHeadless, ...info, ...diagnostics});
+  } catch { log('WARN', 'PAGE_DIAGNOSTICS_UNAVAILABLE'); }
+}
+let finalNotice;
+const normalizer = new EventNormalizer({
+  limit: config.dedupLimit,
+  historyWindowMs: config.historyWindowMs,
+});
+const state = {
+  webcastConnected: false,
+  roomId: null,
+  frames: 0,
+  events: 0,
+  dropped: 0,
+};
+const host = "127.0.0.1",
+  endpoint = "http://" + host + ":" + config.cdpPort;
+let stopRequested = false;
+let statsTimer, roomTimer,
+  reconnectTimer,
+  lastReloadAt = 0;
+let relay, browser, page, cdp, ownedChrome;
+const sockets = new Map(),
+  readySockets = new Set();
+const log = (level, message, data = {}) => {
+  if (["NAVIGATION_FAILED","ACCESS_DENIED","RATE_LIMITED","LIVE_OFFLINE","LIVE_ENDED","LIVE_STATUS_UNKNOWN","WSS_TIMEOUT","FATAL"].includes(message)) finalNotice = {level,message,data};
+  logger.write(level, "system", message, data);
+};
+function failNavigation(status, error) {
+  if (stopRequested) return;
+  const message = status === 401 || status === 403 ? "ACCESS_DENIED" : status === 429 ? "RATE_LIMITED" : "NAVIGATION_FAILED";
+  log("WARN", message, {status, error: error?.split("\n")[0]});
+  process.exitCode = 1;
+  requestStop(message.toLowerCase());
+}
+function status() {
+  return {
+    ...state,
+    uptimeSeconds: Math.round(process.uptime()),
+    clients: relay?.server.clients.size ?? 0,
+  };
+}
+function broadcastStatus() {
+  relay?.publish({
+    schemaVersion: 1,
+    type: "connectorStatus",
+    at: new Date().toISOString(),
+    ...status(),
+  });
+}
+async function cdpReady() {
+  try {
+    return (
+      await fetch(endpoint + "/json/version", {
+        signal: AbortSignal.timeout(1500),
+      })
+    ).ok;
+  } catch {
+    return false;
+  }
+}
+async function startChrome() {
+  await cleanChrome(config, log);
+  if (await cdpReady()) throw Error("CDP port occupied by another browser; refusing to attach");
+  if (stopRequested) return;
+  fs.mkdirSync(config.chromeProfile, { recursive: true });
+  const executable = findBrowser(config);
+  if (!executable || !fs.existsSync(executable))
+    throw Error(
+      "Chrome executable unavailable; set CHROME_EXECUTABLE to an installed Chrome",
+    );
+  ownedChrome = spawn(
+    executable,
+    [
+      ...(config.chromeHeadless ? ["--headless=new"] : []),
+      "--remote-debugging-port=" + config.cdpPort,
+      "--remote-debugging-address=127.0.0.1",
+      "--user-data-dir=" + config.chromeProfile,
+      "--no-first-run",
+      "--mute-audio",
+    ],
+    { stdio: "ignore", detached: true },
+  );
+  ownedChrome.on("error", (e) =>
+    log("ERROR", "CHROME_LAUNCH", { error: e.message }),
+  );
+  log("INFO", "CHROME_STARTED", { pid: ownedChrome.pid, headless: config.chromeHeadless });
+  ownedChrome.unref();
+  for (let i = 0; i < 40 && !stopRequested && !(await cdpReady()); i++) await sleep(500);
+  if (stopRequested) return;
+  if (!(await cdpReady())) throw Error("Chrome CDP not reachable on loopback");
+}
+function onFrame(e) {
+  const socket = sockets.get(e.requestId);
+  if (!socket || !readySockets.has(e.requestId) || e.response.opcode !== 2)
+    return;
+  state.frames++;
+  stats.framesReceived++;
+  try {
+    const frame = Buffer.from(e.response.payloadData, "base64");
+    if (frame.length > config.maxMessageBytes) {
+      state.dropped++;
+      return;
+    }
+    if (config.emitRawFrames) {
+      const raw = {
+        schemaVersion: 1,
+        type: "rawFrame",
+        source: "tiktok-webcast-cdp",
+        roomId: socket.roomId,
+        at: new Date().toISOString(),
+        encoding: "base64",
+        payload: frame.toString("base64"),
+        verified: false,
+        actionable: false,
+        experimental: true,
+      };
+      state.dropped += relay.publish(raw).dropped;
+    }
+    const decoded = decodeFrame(frame, { maxBytes: config.maxMessageBytes });
+    if (decoded.decodeFailure)
+      log("WARN", "DECODE_FAILURE", { error: decoded.decodeFailure });
+    for (const item of decoded.events || []) {
+      if (!item.method?.startsWith("Webcast")) continue;
+      if (item.type === "unknown" && !config.emitUnknown) continue;
+      const output = normalizer.process(item, {
+        roomId: socket.roomId,
+        at: Date.now(),
+      });
+      if (!output) continue;
+      const result = relay.publish(output);
+      state.events++;
+      if (config.consoleEvents) logger.printEvent(output);
+      state.dropped += result.dropped;
+    }
+  } catch (error) {
+    stats.decodeErrors++;
+    log("ERROR", "FRAME_DECODE_ERROR", { error: error.message });
+  }
+}
+let finishRun;
+let disconnectedAt = Date.now();
+let everConnected = false;
+let shutdownReason = "completed";
+function requestStop(reason) {
+  if (stopRequested) return;
+  shutdownReason = reason;
+  stopRequested = true;
+  finishRun?.();
+}
+async function refreshRoom({ force = false } = {}) {
+  if (stopRequested || !page || page.isClosed()) return;
+  if (!readySockets.size && Date.now() - disconnectedAt >= config.wssWaitTimeoutMs) {
+    await pageDiagnostics();
+    if (stopRequested || readySockets.size) return;
+    log("WARN", "WSS_TIMEOUT", { notice: "No WSS connection; LIVE status unconfirmed", headless:config.chromeHeadless, classification:diagnostics.detected===0?"webcast_socket_not_observed":"webcast_handshake_not_ready", ...diagnostics });
+    process.exitCode = 1;
+    requestStop("wss_timeout");
+    return;
+  }
+  try {
+    const offline = await page.evaluate(() => {
+      const pattern = /^(?:LIVE has ended|This LIVE has ended|This live stream has ended|This host is not LIVE|The host is not LIVE|LIVE ended|ไม่ได้ไลฟ์อยู่|ไลฟ์สิ้นสุดแล้ว|LIVE สิ้นสุดแล้ว|การถ่ายทอดสดสิ้นสุดแล้ว)[.!]?$/i;
+      return (document.body?.innerText || "").split("\n").some(line => pattern.test(line.trim()));
+    });
+    if (offline) {
+      log("INFO", everConnected ? "LIVE_ENDED" : "LIVE_OFFLINE", { notice: "TikTok LIVE is not active; stopping connector" });
+      requestStop(everConnected ? "live_ended" : "live_offline");
+      return;
+    }
+    if (stopRequested || readySockets.size || !force || Date.now() - lastReloadAt < 20000) return;
+    lastReloadAt = Date.now();
+    log("INFO", "WSS_RECONNECTING");
+    navigationStatus = undefined;
+    const response = await page.reload({ waitUntil: "domcontentloaded", timeout: 30000 });
+    if (response && response.status() >= 400) {
+      failNavigation(response.status());
+    }
+  } catch (e) {
+    if (!stopRequested && navigationStatus >= 400) failNavigation(navigationStatus, e.message);
+    else if (!stopRequested) log("WARN", "LIVE_RECHECK_FAILED", { error: e.message });
+  }
+}
+
+async function main() {
+  relay = await startEventServer({ ...config, status });
+  log("INFO", "RELAY_LISTENING", {
+    host: config.host,
+    port: relay.address.port,
+  });
+  await startChrome();
+  if (stopRequested) return;
+  browser = await chromium.connectOverCDP(endpoint);
+  log("INFO", "BROWSER_DIAGNOSTICS", {version:browser.version(),headless:config.chromeHeadless,platform:process.platform,arch:process.arch});
+  const ctx = browser.contexts()[0];
+  if (!ctx) throw Error("Chrome context unavailable");
+  page = await ctx.newPage();
+  page.on("response", response => {
+    const req = response.request();
+    if (req.isNavigationRequest() && req.frame() === page.mainFrame()) navigationStatus = response.status();
+  });
+  page.on("requestfailed", request => {
+    diagnostics.networkFailures++;
+    if (diagnostics.networkFailures <= 10) {
+      let host; try { host = new URL(request.url()).hostname; } catch { host = "unknown"; }
+      log("WARN", "NETWORK_REQUEST_FAILED", {host,resourceType:request.resourceType()});
+    }
+  });
+  page.on("response", response => {
+    if (response.status() < 400) return;
+    diagnostics.httpFailures++;
+    if (diagnostics.httpFailures <= 10) {
+      let host; try { host = new URL(response.url()).hostname; } catch { host = "unknown"; }
+      log("WARN", "NETWORK_HTTP_ERROR", {host,status:response.status(),resourceType:response.request().resourceType()});
+    }
+  });
+  page.on("pageerror", error => {
+    diagnostics.scriptErrors++;
+    if (diagnostics.scriptErrors <= 5) log("WARN", "PAGE_SCRIPT_ERROR", { name: error.name });
+  });
+  cdp = await ctx.newCDPSession(page);
+  cdp.on("Network.webSocketCreated", (e) => {
+    const u = parseWebcastSocket(e.url);
+    if (!u) {
+      diagnostics.ignored++;
+      let host; try { host = new URL(e.url).hostname; } catch { host = "invalid"; }
+      if (!diagnosticHosts.has(host) && diagnosticHosts.size < 20) {
+        diagnosticHosts.add(host);
+        log("INFO", "WSS_IGNORED", { host });
+      }
+      return;
+    }
+    diagnostics.detected++;
+    if (diagnostics.detected <= 20) log("INFO", "WSS_DETECTED", { host: u.host });
+    const roomId = u.roomId;
+    sockets.set(e.requestId, { roomId, path: u.pathname });
+    state.roomId = roomId;
+    logger.setRoomId(roomId);
+  });
+  cdp.on("Network.webSocketHandshakeResponseReceived", (e) => {
+    if (!sockets.has(e.requestId)) return;
+    if (e.response.status !== 101) {
+      log("WARN", "WSS_HANDSHAKE_FAILED", { status: e.response.status });
+      return;
+    }
+    readySockets.add(e.requestId);
+    const socket = sockets.get(e.requestId);
+    normalizer.connect(socket.roomId);
+    state.webcastConnected = true;
+    everConnected = true;
+    log("INFO", "WSS_CONNECTED", { roomId: socket.roomId });
+    broadcastStatus();
+  });
+  cdp.on("Network.webSocketFrameError", e => {
+    if (!sockets.has(e.requestId)) return;
+    diagnostics.frameErrors++;
+    if (diagnostics.frameErrors <= 10) log("WARN", "WSS_FRAME_ERROR", { count: diagnostics.frameErrors });
+  });
+  cdp.on("Network.webSocketFrameReceived", onFrame);
+  cdp.on("Network.webSocketClosed", (e) => {
+    if (!sockets.delete(e.requestId)) return;
+    readySockets.delete(e.requestId);
+    const wasConnected = state.webcastConnected;
+    state.webcastConnected = readySockets.size > 0;
+    if (wasConnected && !state.webcastConnected) disconnectedAt = Date.now();
+    log("WARN", "WSS_DISCONNECTED", { ...status() });
+    broadcastStatus();
+    if (stopRequested || readySockets.size) return;
+    clearTimeout(reconnectTimer);
+    reconnectTimer = setTimeout(() => refreshRoom({ force: true }), 5000);
+  });
+  const finished = new Promise(resolve => { finishRun = resolve; });
+
+  browser.once("disconnected", () => requestStop("browser_disconnected"));
+  page.once("close", () => requestStop("page_closed"));
+  await cdp.send("Network.enable");
+  disconnectedAt = Date.now();
+  log("INFO", "CAPTURE_READY", { room: url.pathname });
+  try {
+    navigationStatus = undefined;
+    const response = await page.goto(url.href, { waitUntil: "domcontentloaded", timeout: 30000 });
+    if (response && response.status() >= 400) {
+      failNavigation(response.status());
+    }
+    else log("INFO", "PAGE_LOADED", { status: response?.status() });
+  } catch (e) {
+    failNavigation(navigationStatus >= 400 ? navigationStatus : undefined, e.message);
+  }
+  if (!stopRequested) await pageDiagnostics();
+  if (!stopRequested) await refreshRoom();
+  if (stopRequested) return;
+  if (config.consoleStatsIntervalMs > 0) statsTimer = setInterval(() => {
+    log("INFO", "WSS_STATS", status());
+  }, config.consoleStatsIntervalMs);
+  let checking = false;
+  roomTimer = setInterval(async () => {
+    if (checking) return;
+    checking = true;
+    try {
+      await refreshRoom();
+    } finally {
+      checking = false;
+    }
+  }, config.liveCheckIntervalMs);
+  await finished;
+}
+process.once("SIGINT", () => requestStop("SIGINT"));
+process.once("SIGTERM", () => requestStop("SIGTERM"));
+process.once("SIGHUP", () => requestStop("SIGHUP"));
+try {
+  if (!silent && !process.argv.includes("--plain") && loggingConfig.console && loggingConfig.consoleFormat !== "json" && process.stdin.isTTY && process.stdout.isTTY) {
+    const {createDashboard} = await import("../tui/app.mjs");
+    dashboard = createDashboard({room:url.pathname,status,quit:()=>requestStop("keyboard_quit")});
+    logger.setDisplay(dashboard);
+  }
+  if (!stopRequested) await main();
+} catch (e) {
+  log("ERROR", "FATAL", { error: e.message });
+  process.exitCode = 1;
+} finally {
+  stopRequested = true;
+  clearTimeout(reconnectTimer);
+  clearInterval(roomTimer);
+  clearInterval(statsTimer);
+  log("INFO", "CONNECTOR_SHUTDOWN", { ...status(), reason: shutdownReason });
+  async function boundedCleanup(label, action) {
+    let timer;
+    try {
+      await Promise.race([Promise.resolve().then(action), new Promise((_, reject) => {timer=setTimeout(()=>reject(Error("Cleanup timeout")),3000);})]);
+    } catch (e) { log("WARN","CLEANUP_FAILED",{step:label,error:e.message}); }
+    finally { clearTimeout(timer); }
+  }
+  if (cdp) await boundedCleanup("cdp",()=>cdp.detach());
+  if (page && !page.isClosed()) await boundedCleanup("page",()=>page.close());
+  if (relay) await boundedCleanup("relay",()=>relay.close());
+  if (ownedChrome?.pid) {
+    try {
+      process.kill(-ownedChrome.pid, "SIGTERM");
+    } catch {
+      try {
+        ownedChrome.kill("SIGTERM");
+      } catch {}
+    }
+  }
+  if (ownedChrome?.pid) {
+    try { await cleanChrome(config, log); } catch (e) { log("ERROR", "CHROME_CLEANUP_FAILED", { error: e.message }); process.exitCode = 1; }
+  }
+  dashboard?.close();
+  logger.setDisplay(undefined);
+  if (dashboard && finalNotice && !silent) {
+    const {formatSystem} = await import("../logging/console-format.mjs");
+    const {sanitize} = await import("../logging/sanitizer.mjs");
+    console.log(formatSystem(sanitize({at:new Date().toISOString(),level:finalNotice.level,message:finalNotice.message,...finalNotice.data})));
+  }
+  logger.finish({ ...stats, ...state, shutdownReason });
+  process.exit(process.exitCode || 0);
+}

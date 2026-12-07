@@ -1,0 +1,16 @@
+node_modules/
+.runtime/
+logs/
+data/gifts/catalog.json
+.DS_Store
+
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+credentials.json
+credentials/
+.auth/
+.source-manifest.json
