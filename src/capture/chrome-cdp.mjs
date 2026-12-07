@@ -114,8 +114,8 @@ async function startChrome() {
     ],
     { stdio: ["ignore", "ignore", "pipe"], detached: true },
   );
-  let launchError, exited, stderr = "";
-  ownedChrome.stderr.on("data", chunk => { stderr = (stderr + chunk.toString()).slice(-4096); });
+  let launchError, exited, stderr = "", stderrHead = "";
+  ownedChrome.stderr.on("data", chunk => { const text = chunk.toString(); stderrHead = (stderrHead + text).slice(0,4096); stderr = (stderr + text).slice(-4096); });
   ownedChrome.once("error", e => { launchError = e; });
   ownedChrome.once("exit", (code, signal) => { exited = {code, signal}; });
   log("INFO", "CHROME_STARTED", { pid: ownedChrome.pid, headless: config.chromeHeadless });
@@ -127,9 +127,11 @@ async function startChrome() {
   }
   if (stopRequested) return;
   shutdownReason = "startup_failed";
-  const detail = stderr.trim().replace(/\s+/g, " ").slice(-2000);
+  const combined = stderrHead + "\n" + stderr;
+  const important = combined.split(/\r?\n/).find(line => /FATAL|No usable sandbox|Failed to move to new namespace/i.test(line));
+  const detail = (important || stderrHead || stderr).trim().replace(/\s+/g, " ").slice(0,2000);
   if (detail) log("ERROR", "CHROME_STDERR", {error:detail});
-  const hint = /sandbox|namespace|apparmor/i.test(detail) ? " Check Linux sandbox/AppArmor policy or use supported system Chrome; do not disable sandbox." : "";
+  const hint = /sandbox|namespace|apparmor/i.test(combined) ? " Check Linux sandbox/AppArmor policy or use supported system Chrome; do not disable sandbox." : "";
   throw Error((launchError?.message || (exited ? "Chrome exited: " + JSON.stringify(exited) : "Chrome CDP not reachable on loopback")) + hint + (detail ? " | " + detail : ""));
 }
 function onFrame(e) {

@@ -205,3 +205,5 @@ TikTok อาจตอบ HTTP 403 ในโหมด Headless แม้หน�
 ### Ubuntu 24.04: Chrome CDP startup
 
 หากพบ Chrome CDP not reachable ให้ตรวจ CHROME_STDERR และ Chrome exit code ก่อน ค่า CHROME_STARTUP_TIMEOUT_MS เริ่มต้น 30000 ms. Doctor ตรวจ executable และ missing libraries แต่ไม่ได้เปิด browser จริง. Ubuntu อาจจำกัด user namespace ผ่าน AppArmor; ใช้ Chrome ที่ระบบรองรับหรือให้ผู้ดูแลกำหนด AppArmor profile ที่เหมาะสม ไม่ปิด sandbox หรือ AppArmor ทั้งระบบ. Setup บน Debian/Ubuntu ตรวจ dependencies ของ Chromium เพิ่มเติมแม้พบ browser แล้ว.
+
+Ubuntu/Debian x64: `bash setup.sh` ติดตั้ง Google Chrome Stable จากแพ็กเกจทางการเมื่อยังไม่มี system Chrome และไม่ได้กำหนด CHROME_EXECUTABLE เอง (ต้องใช้ sudo). ระบบเลือก Chrome Stable ก่อน Playwright Chromium. หาก AppArmor ยังปฏิเสธ ให้ผู้ดูแลตรวจ profile ของ Chrome โดยไม่ปิด sandbox. Doctor จะแจ้ง FAIL แบบเชิงป้องกันเมื่อเลือก Playwright Chromium บน Linux ที่จำกัด user namespace; ไม่ใช่ผลทดสอบการเปิด browser จริง.

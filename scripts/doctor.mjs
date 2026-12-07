@@ -18,7 +18,7 @@ if(browser){
   const libs=spawnSync('ldd',[browser],{encoding:'utf8',timeout:5000});
   const missing=(libs.stdout||'').split('\n').filter(x=>x.includes('not found'));
   check('Browser libraries',missing.length===0,missing.join('; ')||'No missing libraries reported');
-  try{const restricted=(await fs.readFile('/proc/sys/kernel/apparmor_restrict_unprivileged_userns','utf8')).trim();if(restricted==='1')console.log('WARN AppArmor restricts user namespaces; browser sandbox startup may require a supported system Chrome or administrator-managed profile.');}catch{}
+  try{const restricted=(await fs.readFile('/proc/sys/kernel/apparmor_restrict_unprivileged_userns','utf8')).trim();if(restricted==='1' && browser.includes('ms-playwright')){check('AppArmor browser compatibility',false,'Playwright Chromium may be blocked; run bash setup.sh to install system Chrome on Ubuntu x64, or consult your administrator.');}else if(restricted==='1')console.log('NOTE AppArmor user namespace restrictions active; system browser sandbox still requires runtime verification.');}catch{}
  }
  console.log('NOTE Browser launch/CDP not tested by doctor.');
 }

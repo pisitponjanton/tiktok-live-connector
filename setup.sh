@@ -29,6 +29,19 @@ if ! command -v node >/dev/null || ! node -e 'process.exit(+process.versions.nod
 fi
 node -e 'if(+process.versions.node.split(".")[0]<24)process.exit(1)'
 npm ci
+# Ubuntu/Debian x64: prefer packaged Chrome with system sandbox integration.
+if [[ "$os" == Linux && "$na" == x64 ]] && command -v apt-get >/dev/null && ! command -v google-chrome-stable >/dev/null && ! command -v google-chrome >/dev/null; then
+  if node --input-type=module -e 'import {options} from "./src/config/settings.mjs"; process.exit(options().chromeExecutable ? 1 : 0)'; then
+    (
+      chrome_tmp=$(mktemp -d)
+      trap 'rm -rf "$chrome_tmp"' EXIT
+      chmod 755 "$chrome_tmp"
+      curl --proto '=https' -fsSL https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb -o "$chrome_tmp/google-chrome-stable.deb"
+      echo "Installing Google Chrome Stable (administrator permission required)"
+      sudo apt-get install -y "$chrome_tmp/google-chrome-stable.deb"
+    )
+  fi
+fi
 if ! node --input-type=module -e 'import {findBrowser} from "./src/platform/browser.mjs"; import {options} from "./src/config/settings.mjs"; process.exit(findBrowser(options())?0:1)'; then
   if [[ "$os" == Darwin ]]; then
     if command -v brew >/dev/null; then brew install --cask google-chrome; else npx --no-install playwright install chromium; fi
