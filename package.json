@@ -16,7 +16,11 @@
     "logs:inspect": "node scripts/logs/manage.mjs inspect",
     "listen": "node examples/listen.mjs",
     "doctor": "node scripts/doctor.mjs",
-    "status": "node scripts/status.mjs"
+    "status": "node scripts/status.mjs",
+    "gift:list": "node scripts/gifts.mjs list",
+    "gift:search": "node scripts/gifts.mjs search",
+    "gift:summary": "node scripts/gifts.mjs summary",
+    "gift:import": "node scripts/gifts.mjs import"
   },
   "dependencies": {
     "ink": "^8.0.0",

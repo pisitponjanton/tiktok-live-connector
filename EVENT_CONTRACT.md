@@ -11,7 +11,7 @@ gift.repeatCount เป็นยอดสะสม combo ไม่ใช่จ�
 follow/share แยก type จาก social; social ที่ไม่รู้ action ยังใช้ social
 connectorStatus ส่งสถานะเดิมใน data; rawFrame ส่ง encoding และ payload ใน data
 comment: data.comment
-gift: data.giftId, giftName, repeatCount, repeatEnd, groupId, diamondCount
+gift: data.giftId, giftName, repeatCount, repeatEnd, groupId, diamondCount, combo, giftImage, giftIcon, resourceId, primaryEffectId, catalogStatus
 like: data.count, total
 member: data.memberCount
 viewerCount: data.count
@@ -92,7 +92,7 @@ The above example is synthetic. The `payload` shape varies by Webcast method. Pr
 | `WebcastSubscribeMessage` | `subscribe` | user data |
 | Other supported system messages | method-specific | method-dependent |
 
-The decoder can omit fields that aren't present in a given WSS frame. Numeric Protobuf values are commonly represented as decimal **strings**, not guaranteed JavaScript numbers. No HTTP Gift Catalog is captured, so gift names/prices/images may be absent. Exact message structures are experimental and may change.
+The decoder can omit fields that aren't present in a given WSS frame. Numeric Protobuf values are commonly represented as decimal **strings**, not guaranteed JavaScript numbers. Gift metadata may be enriched from the local seed/imported catalog and passive full HTTP gift responses. Fields may still be absent. Exact message structures are experimental and may change. Catalog status is matched, missing, or ambiguous-or-mismatch; matching preserves supplied WSS name and price and does not verify payment. Image/icon are optional HTTPS URLs. Combo is boolean; resourceId and primaryEffectId are optional safe integers in v2.
 
 ## Raw WSS frame (optional)
 

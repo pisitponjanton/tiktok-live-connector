@@ -128,6 +128,21 @@ socket.addEventListener("message", ({ data }) => {
 
 Relay รับการเชื่อมต่อเฉพาะ Loopback ไม่มี Replay และไม่รับประกันการส่งครบทุก Event
 
+## Gift Catalog
+
+มี Seed Catalog จากข้อมูลเดิม 836 records (832 Gift IDs หลังตัดรายการซ้ำ) ซึ่งไม่ใช่รายการที่รับรองว่าครบหรือเป็นราคาปัจจุบัน ระบบเติมชื่อ ราคา Combo รูปและ Effect ID เมื่อจับคู่ได้โดยไม่ขัดกับ WSS และส่ง Gift ที่ไม่พบต่อโดยไม่เดาราคา
+
+| คำสั่ง | รายละเอียด |
+| --- | --- |
+| npm run gift:list | แสดงรายการ JSON |
+| npm run gift:search -- Scream | ค้นชื่อหรือ ID |
+| npm run gift:summary | สรุปจำนวน |
+| npm run gift:import -- /path/catalog.json | นำเข้า Catalog |
+
+ระบบอ่าน HTTP JSON Gift Response ที่หน้า LIVE ได้รับตามปกติเมื่อ is_full_gift_data เป็น true โดยไม่สร้าง HTTP Request เพิ่ม และบันทึกเฉพาะ metadata ที่จำเป็นใน data/gifts/catalog.json (ไม่ขึ้น Git) Seed อยู่ใน data/gifts/seed.json ไม่ใช่ Browser Session และไม่ถูกลบเมื่อหยุด Connector ควรหยุด Connector ก่อน import เพื่อหลีกเลี่ยงการเขียนทับพร้อมกัน
+
+catalogStatus มีค่า matched, missing หรือ ambiguous-or-mismatch; matched ไม่ใช่การยืนยันธุรกรรม รูปเป็น URL ไม่ใช่ไฟล์ภาพและอาจหมดอายุ
+
 ## การตั้งค่า
 
 แก้ไข Source Code ที่ `src/config/settings.mjs`

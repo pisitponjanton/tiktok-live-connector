@@ -14,3 +14,5 @@ credentials.json
 credentials/
 .auth/
 .source-manifest.json
+
+data/gifts/catalog.json.*.tmp

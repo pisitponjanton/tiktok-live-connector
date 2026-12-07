@@ -1,3 +1,4 @@
+import { initCatalog, saveCatalog, enrichGift } from "../gifts/catalog.mjs";
 import {findBrowser} from "../platform/browser.mjs";
 import { startEventServer } from "../transport/event-server.mjs";
 import { EventNormalizer } from "../events/normalize.mjs";
@@ -170,7 +171,7 @@ function onFrame(e) {
     for (const item of decoded.events || []) {
       if (!item.method?.startsWith("Webcast")) continue;
       if (item.type === "unknown" && !config.emitUnknown) continue;
-      const output = normalizer.process(item, {
+      const output = normalizer.process(enrichGift(item), {
         roomId: socket.roomId,
         at: Date.now(),
       });
@@ -266,6 +267,7 @@ async function refreshRoom({ force = false } = {}) {
 }
 
 async function main() {
+  try { log("INFO","GIFT_CATALOG",initCatalog()); } catch(e) { log("WARN","GIFT_CATALOG_ERROR",{error:e.message}); }
   relay = await startEventServer({ ...config, status });
   log("INFO", "RELAY_LISTENING", {
     host: config.host,
@@ -278,6 +280,20 @@ async function main() {
   const ctx = browser.contexts()[0];
   if (!ctx) throw Error("Chrome context unavailable");
   page = await ctx.newPage();
+  page.on("response", async response => {
+    try {
+      const u = new URL(response.url());
+      if (stopRequested || !response.ok() || !/(^|\.)tiktok\.com$/.test(u.hostname) || !u.pathname.includes("gift")) return;
+      if (!/json/i.test(response.headers()["content-type"] || "")) return;
+      const size = Number(response.headers()["content-length"] || 0);
+      if (size > 16000000) return;
+      const body = await response.body();
+      if (stopRequested || body.length > 16000000) return;
+      const j = JSON.parse(body.toString("utf8"));
+      if (j.data?.is_full_gift_data === true && Array.isArray(j.data.gifts) && j.data.gifts.length)
+        log("INFO","GIFT_CATALOG_UPDATED",saveCatalog(j.data.gifts));
+    } catch(e) { if (!stopRequested) log("WARN","GIFT_CATALOG_ERROR",{error:e.message}); }
+  });
   page.on("response", response => {
     const req = response.request();
     if (req.isNavigationRequest() && req.frame() === page.mainFrame()) navigationStatus = response.status();

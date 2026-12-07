@@ -13,7 +13,7 @@ export function toV2(e) {
   let type=e.type,data={};
   switch(type) {
     case "comment": data={comment:p.comment}; break;
-    case "gift": data={giftId:p.giftId == null ? undefined : String(p.giftId),giftName:p.giftName,repeatCount:number(p.repeatCount),repeatEnd:flag(p.repeatEnd),groupId:p.groupId == null ? undefined : String(p.groupId),diamondCount:number(p.diamondCount)}; break;
+    case "gift": data={giftId:p.giftId == null ? undefined : String(p.giftId),giftName:p.giftName,repeatCount:number(p.repeatCount),repeatEnd:flag(p.repeatEnd),groupId:p.groupId == null ? undefined : String(p.groupId),diamondCount:number(p.diamondCount),combo:flag(p.combo),giftImage:p.giftImage,giftIcon:p.giftIcon,resourceId:number(p.resourceId),primaryEffectId:number(p.primaryEffectId),catalogStatus:p.catalogStatus}; break;
     case "like": data={count:number(p.likeCount),total:number(p.totalLikeCount)}; break;
     case "member": data={memberCount:number(p.memberCount)}; break;
     case "viewerCount": data={count:number(p.viewerCount)}; break;
