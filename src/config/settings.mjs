@@ -32,12 +32,7 @@ export function options(env = connectorConfig) {
   };
   const host = env.CONNECTOR_BIND_HOST ?? "127.0.0.1";
   if (!["127.0.0.1", "::1"].includes(host)) throw Error("Local loopback only");
-  const chromeProfile = path.resolve(
-    env.CONNECTOR_CHROME_PROFILE ||
-      path.join(root, ".runtime", "chrome-profile"),
-  );
-  if (!chromeProfile.startsWith(root + path.sep))
-    throw Error("Profile must be inside connector root");
+  const chromeProfileRoot = path.join(root, ".runtime");
   return {
     host,
     port: num("CONNECTOR_PORT", 8766, 1, 65535),
@@ -55,7 +50,7 @@ export function options(env = connectorConfig) {
     consoleStatsIntervalMs: num("CONSOLE_STATS_INTERVAL_MS", 10000, 0, 3600000),
     emitUnknown: env.EMIT_UNKNOWN === true,
     emitRawFrames: env.EMIT_RAW_FRAMES === true,
-    chromeProfile,
+    chromeProfileRoot,
     chromeExecutable: env.CHROME_EXECUTABLE,
     chromeHeadless: env.CHROME_HEADLESS === true,
   };

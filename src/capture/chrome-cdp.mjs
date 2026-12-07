@@ -10,6 +10,7 @@ import { parseWebcastSocket } from "./socket-filter.mjs";
 import { spawn } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
 import fs from "node:fs";
+import { createProfile, removeProfile } from "./temporary-profile.mjs";
 import { cleanChrome } from "./process-manager.mjs";
 
 const input = process.argv[2];
@@ -94,10 +95,11 @@ async function cdpReady() {
   }
 }
 async function startChrome() {
-  await cleanChrome(config, log);
   if (await cdpReady()) throw Error("CDP port occupied by another browser; refusing to attach");
   if (stopRequested) return;
-  fs.mkdirSync(config.chromeProfile, { recursive: true });
+  config.chromeProfile = await createProfile(config.chromeProfileRoot, log);
+  log("INFO", "PROFILE_CREATED");
+  if (stopRequested) return;
   const executable = findBrowser(config);
   if (!executable || !fs.existsSync(executable))
     throw Error(
@@ -409,7 +411,6 @@ try {
   }
   if (cdp) await boundedCleanup("cdp",()=>cdp.detach());
   if (page && !page.isClosed()) await boundedCleanup("page",()=>page.close());
-  if (relay) await boundedCleanup("relay",()=>relay.close());
   if (ownedChrome?.pid) {
     try {
       process.kill(-ownedChrome.pid, "SIGTERM");
@@ -422,6 +423,10 @@ try {
   if (ownedChrome?.pid) {
     try { await cleanChrome(config, log); } catch (e) { log("ERROR", "CHROME_CLEANUP_FAILED", { error: e.message }); process.exitCode = 1; }
   }
+  if (config.chromeProfile) {
+    try { await removeProfile(config.chromeProfile); log("INFO", "PROFILE_REMOVED"); } catch (e) { log("ERROR", "PROFILE_CLEANUP_FAILED", {error:e.message}); process.exitCode = 1; }
+  }
+  if (relay) await boundedCleanup("relay",()=>relay.close());
   dashboard?.close();
   logger.setDisplay(undefined);
   if (dashboard && finalNotice && !silent) {

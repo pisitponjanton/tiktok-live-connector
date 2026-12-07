@@ -13,7 +13,7 @@
 - รับ Comment, Gift, Like, Member, Follow, Share และข้อมูลสถานะ LIVE
 - รองรับ JSON Event Contract v2 และ v1 สำหรับระบบเดิม
 - Terminal Dashboard แยก Comment, Event, System Log และสถิติ
-- ตรวจสอบ Browser อัตโนมัติ ใช้ Profile แยกและปิดเสียง
+- ตรวจสอบ Browser อัตโนมัติ ใช้ Temporary Profile ใหม่ทุกครั้งและปิดเสียง
 - ตรวจสถานะการเชื่อมต่อและจัดการ Chrome Process
 - บันทึก Log แบบ NDJSON และตรวจความพร้อมด้วย Doctor
 - ไม่ต้องใช้ฐานข้อมูล, API Key, Docker หรือไฟล์ .env
@@ -254,3 +254,7 @@ Decoder ยังอยู่ในสถานะทดลอง ข้อม�
 ## License
 
 เผยแพร่ภายใต้ MIT License ดูรายละเอียดใน [LICENSE](LICENSE) สิทธิ์ดังกล่าวครอบคลุมโค้ดของโครงการ ไม่ได้ให้สิทธิ์เหนือบริการ เครื่องหมายการค้า หรือข้อมูลของ TikTok และ Dependency ภายนอกยังอยู่ภายใต้ License ของแต่ละโครงการ
+
+### Temporary Chrome Profile
+
+ทุกการ Start สร้าง Profile ใหม่ใน `.runtime/chrome-temp-<pid>-<random>` โดยไม่ใช้ Session เดิม ไม่ว่าจะ Headless หรือ Headed เมื่อหยุดตามปกติหรือเกิด Error ระบบปิด Chrome ก่อนลบ Profile และตรวจล้าง Profile เก่าที่ไม่มี Process ใช้งานเมื่อ Start ครั้งถัดไป หาก Chrome ยังใช้งานอยู่จะเลื่อนการลบเพื่อความปลอดภัย Logs ไม่ถูกลบ และไม่มีการสลับ Headless อัตโนมัติ
