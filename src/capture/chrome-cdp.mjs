@@ -25,6 +25,7 @@ const silent = process.argv.includes("--silent");
 const logger = createLogger(url.pathname, { settings: {...loggingConfig, console: loggingConfig.console && !silent} });
 let dashboard;
 let navigationStatus;
+let navigating = false;
 const diagnostics = { detected: 0, ignored: 0, frameErrors: 0, scriptErrors: 0, networkFailures: 0, httpFailures: 0 };
 const diagnosticHosts = new Set();
 async function pageDiagnostics() {
@@ -192,8 +193,43 @@ function requestStop(reason) {
   stopRequested = true;
   finishRun?.();
 }
+function networkCategory(error) {
+  const message = String(error?.message || error || "");
+  if (/ERR_HTTP2_PROTOCOL_ERROR/.test(message)) return "http2";
+  if (/ERR_NAME_NOT_RESOLVED|ERR_DNS/.test(message)) return "dns";
+  if (/ERR_CERT|ERR_SSL|ERR_TLS/.test(message)) return "tls";
+  if (/Timeout|ERR_TIMED_OUT/i.test(message)) return "timeout";
+  if (/ERR_CONNECTION_RESET|ERR_CONNECTION_CLOSED|ERR_NETWORK_CHANGED/.test(message)) return "connection";
+  return "other";
+}
+async function navigateRoom() {
+  navigating = true;
+  try {
+    for (let attempt = 0; attempt <= 2 && !stopRequested; attempt++) {
+      navigationStatus = undefined;
+      try {
+        const response = await page.goto(url.href, {waitUntil:"domcontentloaded",timeout:config.navigationTimeoutMs});
+        if (stopRequested) return;
+        if (response && response.status() >= 400) { failNavigation(response.status()); return; }
+        if (!readySockets.size) disconnectedAt = Date.now();
+        log("INFO","PAGE_LOADED",{status:response?.status()});
+        return;
+      } catch (e) {
+        if (stopRequested) return;
+        const category = networkCategory(e);
+        if (navigationStatus >= 400 || attempt === 2 || !["http2","timeout","connection"].includes(category)) {
+          failNavigation(navigationStatus >= 400 ? navigationStatus : undefined, e.message);
+          return;
+        }
+        const delay = (attempt + 1) * 5000;
+        log("WARN","NAVIGATION_RETRY",{category,attempt:attempt+1,delayMs:delay});
+        for (let elapsed=0; elapsed<delay && !stopRequested; elapsed+=250) await sleep(250);
+      }
+    }
+  } finally { navigating = false; }
+}
 async function refreshRoom({ force = false } = {}) {
-  if (stopRequested || !page || page.isClosed()) return;
+  if (stopRequested || navigating || !page || page.isClosed()) return;
   if (!readySockets.size && Date.now() - disconnectedAt >= config.wssWaitTimeoutMs) {
     await pageDiagnostics();
     if (stopRequested || readySockets.size) return;
@@ -216,7 +252,7 @@ async function refreshRoom({ force = false } = {}) {
     lastReloadAt = Date.now();
     log("INFO", "WSS_RECONNECTING");
     navigationStatus = undefined;
-    const response = await page.reload({ waitUntil: "domcontentloaded", timeout: 30000 });
+    const response = await page.reload({ waitUntil: "domcontentloaded", timeout: config.navigationTimeoutMs });
     if (response && response.status() >= 400) {
       failNavigation(response.status());
     }
@@ -247,7 +283,7 @@ async function main() {
     diagnostics.networkFailures++;
     if (diagnostics.networkFailures <= 10) {
       let host; try { host = new URL(request.url()).hostname; } catch { host = "unknown"; }
-      log("WARN", "NETWORK_REQUEST_FAILED", {host,resourceType:request.resourceType()});
+      log("WARN", "NETWORK_REQUEST_FAILED", {host,resourceType:request.resourceType(),error:request.failure()?.errorText});
     }
   });
   page.on("response", response => {
@@ -309,7 +345,7 @@ async function main() {
     if (wasConnected && !state.webcastConnected) disconnectedAt = Date.now();
     log("WARN", "WSS_DISCONNECTED", { ...status() });
     broadcastStatus();
-    if (stopRequested || readySockets.size) return;
+    if (stopRequested || navigating || readySockets.size) return;
     clearTimeout(reconnectTimer);
     reconnectTimer = setTimeout(() => refreshRoom({ force: true }), 5000);
   });
@@ -320,16 +356,7 @@ async function main() {
   await cdp.send("Network.enable");
   disconnectedAt = Date.now();
   log("INFO", "CAPTURE_READY", { room: url.pathname });
-  try {
-    navigationStatus = undefined;
-    const response = await page.goto(url.href, { waitUntil: "domcontentloaded", timeout: 30000 });
-    if (response && response.status() >= 400) {
-      failNavigation(response.status());
-    }
-    else log("INFO", "PAGE_LOADED", { status: response?.status() });
-  } catch (e) {
-    failNavigation(navigationStatus >= 400 ? navigationStatus : undefined, e.message);
-  }
+  await navigateRoom();
   if (!stopRequested) await pageDiagnostics();
   if (!stopRequested) await refreshRoom();
   if (stopRequested) return;

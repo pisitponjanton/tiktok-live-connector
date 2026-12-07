@@ -8,6 +8,7 @@ export const connectorConfig = {
   CONNECTOR_PORT: 8766,
   CHROME_CDP_PORT: 9223,
   CHROME_STARTUP_TIMEOUT_MS: 30000,
+  NAVIGATION_TIMEOUT_MS: 60000,
   CHROME_EXECUTABLE: null,
   CHROME_HEADLESS: true, // false
   MAX_CLIENTS: 25,
@@ -40,6 +41,7 @@ export function options(env = connectorConfig) {
   return {
     host,
     port: num("CONNECTOR_PORT", 8766, 1, 65535),
+    navigationTimeoutMs: num("NAVIGATION_TIMEOUT_MS", 60000, 5000, 120000),
     chromeStartupTimeoutMs: num("CHROME_STARTUP_TIMEOUT_MS", 30000, 5000, 120000),
     cdpPort: num("CHROME_CDP_PORT", 9223, 1, 65535),
     maxClients: num("MAX_CLIENTS", 25, 1, 1000),
