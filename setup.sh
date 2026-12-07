@@ -42,5 +42,8 @@ if ! node --input-type=module -e 'import {findBrowser} from "./src/platform/brow
     echo "Unsupported Linux package manager; install Chromium and system libraries manually"; exit 1
   fi
 fi
+if [[ "$os" == Linux ]] && command -v apt-get >/dev/null; then
+  npx --no-install playwright install-deps chromium
+fi
 npm run doctor
 echo "Setup complete. Run npm run start -- https://www.tiktok.com/@USERNAME/live"

@@ -201,3 +201,7 @@ Decoder ยังอยู่ในสถานะทดลอง ข้อม�
 ### Known limitations — v0.1.0
 
 TikTok อาจตอบ HTTP 403 ในโหมด Headless แม้หน้า LIVE โหลดสำเร็จ ค่าเริ่มต้นยังเป็น true และไม่มีการสลับโหมดอัตโนมัติ Windows/Linux และการติดตั้งจากเครื่องเปล่ายังไม่ผ่านการทดสอบจริง
+
+### Ubuntu 24.04: Chrome CDP startup
+
+หากพบ Chrome CDP not reachable ให้ตรวจ CHROME_STDERR และ Chrome exit code ก่อน ค่า CHROME_STARTUP_TIMEOUT_MS เริ่มต้น 30000 ms. Doctor ตรวจ executable และ missing libraries แต่ไม่ได้เปิด browser จริง. Ubuntu อาจจำกัด user namespace ผ่าน AppArmor; ใช้ Chrome ที่ระบบรองรับหรือให้ผู้ดูแลกำหนด AppArmor profile ที่เหมาะสม ไม่ปิด sandbox หรือ AppArmor ทั้งระบบ. Setup บน Debian/Ubuntu ตรวจ dependencies ของ Chromium เพิ่มเติมแม้พบ browser แล้ว.

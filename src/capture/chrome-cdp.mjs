@@ -112,16 +112,25 @@ async function startChrome() {
       "--no-first-run",
       "--mute-audio",
     ],
-    { stdio: "ignore", detached: true },
+    { stdio: ["ignore", "ignore", "pipe"], detached: true },
   );
-  ownedChrome.on("error", (e) =>
-    log("ERROR", "CHROME_LAUNCH", { error: e.message }),
-  );
+  let launchError, exited, stderr = "";
+  ownedChrome.stderr.on("data", chunk => { stderr = (stderr + chunk.toString()).slice(-4096); });
+  ownedChrome.once("error", e => { launchError = e; });
+  ownedChrome.once("exit", (code, signal) => { exited = {code, signal}; });
   log("INFO", "CHROME_STARTED", { pid: ownedChrome.pid, headless: config.chromeHeadless });
-  ownedChrome.unref();
-  for (let i = 0; i < 40 && !stopRequested && !(await cdpReady()); i++) await sleep(500);
+  const deadline = Date.now() + config.chromeStartupTimeoutMs;
+  while (!stopRequested && Date.now() < deadline) {
+    if (launchError || exited) break;
+    if (await cdpReady()) return;
+    await sleep(250);
+  }
   if (stopRequested) return;
-  if (!(await cdpReady())) throw Error("Chrome CDP not reachable on loopback");
+  shutdownReason = "startup_failed";
+  const detail = stderr.trim().replace(/\s+/g, " ").slice(-2000);
+  if (detail) log("ERROR", "CHROME_STDERR", {error:detail});
+  const hint = /sandbox|namespace|apparmor/i.test(detail) ? " Check Linux sandbox/AppArmor policy or use supported system Chrome; do not disable sandbox." : "";
+  throw Error((launchError?.message || (exited ? "Chrome exited: " + JSON.stringify(exited) : "Chrome CDP not reachable on loopback")) + hint + (detail ? " | " + detail : ""));
 }
 function onFrame(e) {
   const socket = sockets.get(e.requestId);
