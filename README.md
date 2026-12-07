@@ -44,14 +44,20 @@ External Applications
 
 | Platform | สถานะ |
 | --- | --- |
-| macOS ARM64 | ตรวจสอบบนเครื่องพัฒนาแล้ว |
+| macOS ARM64 | ยืนยันการรับ WSS บนเครื่องพัฒนาแล้ว |
 | macOS Intel | มี Setup Script; ยังไม่ทดสอบจริง |
 | Windows x64 / ARM64 | มี Setup Script; ขึ้นกับ Browser และ WinGet; ยังไม่ทดสอบจริง |
-| Linux x64 / ARM64 | มี Setup Script สำหรับ APT, DNF, Pacman; ยังไม่ทดสอบจริง |
+| Ubuntu 24.04 x64 | ยืนยัน Chrome Stable, Headless, CDP, WSS และ Navigation Retry แล้ว |
+| Linux ARM64 / Distribution อื่น | มี Setup Script; ยังไม่ยืนยัน Runtime |
 
 ## การติดตั้ง
 
-หลัง Clone หรือแตกไฟล์โครงการ ให้เปิด Terminal ในโฟลเดอร์โครงการ
+Clone Repository และเข้าสู่โฟลเดอร์โครงการ:
+
+```bash
+git clone https://github.com/pisitponjanton/tiktok-live-connector.git
+cd tiktok-live-connector
+```
 
 **macOS / Linux**
 
@@ -132,6 +138,8 @@ Relay รับการเชื่อมต่อเฉพาะ Loopback ไ�
 | CHROME_CDP_PORT | 9223 | Chrome Debugging |
 | CHROME_EXECUTABLE | null | ค้นหา Browser อัตโนมัติ |
 | CHROME_HEADLESS | true | ไม่แสดงหน้าต่าง Browser |
+| CHROME_STARTUP_TIMEOUT_MS | 30000 | เวลารอ CDP พร้อมใช้งาน |
+| NAVIGATION_TIMEOUT_MS | 60000 | เวลารอโหลดหน้าแต่ละครั้ง |
 | MAX_CLIENTS | 25 | จำนวน Client สูงสุด |
 | WSS_WAIT_TIMEOUT_MS | 60000 | เวลารอ WSS |
 
@@ -161,6 +169,36 @@ Relay รับการเชื่อมต่อเฉพาะ Loopback ไ�
 | WSS_TIMEOUT | ตรวจ PAGE_DIAGNOSTICS, WSS_DETECTED และ WSS_IGNORED |
 | EADDRINUSE | ตรวจ Port และปิด Connector เดิมก่อนเริ่มใหม่ |
 
+### การกู้คืนจากข้อผิดพลาดในการเชื่อมต่อ
+
+ระบบลองโหลดหน้าใหม่สูงสุด 2 ครั้งเมื่อพบ HTTP/2 protocol error, timeout หรือ connection reset/closed/changed โดยเว้นระยะ 5 และ 10 วินาที ไม่ลองซ้ำเมื่อพบ HTTP 4xx/5xx, DNS หรือ TLS error และไม่เปลี่ยน HTTP protocol หรือ Sandbox
+
+### Ubuntu 24.04
+
+สำหรับ Ubuntu/Debian x64 สคริปต์ติดตั้ง Google Chrome Stable จากแพ็กเกจทางการเมื่อยังไม่มี System Chrome และไม่ได้ระบุ Browser เอง โดยอาจต้องใช้ sudo ระบบให้ความสำคัญกับ Chrome Stable ก่อน Playwright Chromium
+
+หาก Chrome หยุดด้วย SIGABRT หรือ CDP ไม่พร้อม ให้ตรวจ CHROME_STDERR และ AppArmor policy โดยไม่ปิด Sandbox หรือ AppArmor ทั้งระบบ Doctor ตรวจความพร้อมเบื้องต้น แต่ไม่ได้เปิด Browser จริง และอาจแจ้ง FAIL เชิงป้องกันเมื่อพบ Playwright Chromium ภายใต้ข้อจำกัด user namespace
+
+### การวิเคราะห์ Logs
+
+| Counter | ความหมาย |
+| --- | --- |
+| frames / events | จำนวน WSS frames และ events ที่ระบบประมวลผล |
+| dropped | จำนวนที่ตัวนับของ Connector รายงานว่าถูกทิ้ง |
+| networkFailures | Request failures ที่ไม่เข้ากลุ่ม aborted subresource |
+| abortedRequests | Subresource ที่ถูกยกเลิกด้วย ERR_ABORTED |
+| httpFailures | HTTP responses ที่มีสถานะตั้งแต่ 400 |
+| navigationRetries | จำนวนครั้งที่เริ่ม Navigation Retry |
+| scriptErrors / frameErrors | ข้อผิดพลาดจากหน้าเว็บ / WSS frame |
+
+WSS_STATS และ Session Summary เก็บตัวนับ Diagnostics ส่วน PAGE_SCRIPT_ERROR เป็นข้อผิดพลาดจากหน้าเว็บ ไม่ได้ยืนยันว่า Connector ล้มเหลว
+
+## สถานะการตรวจสอบ Runtime
+
+ณ วันที่ 7 ธันวาคม 2026 บน Ubuntu 24.04 x64 ยืนยันการเปิด Chrome Stable 158 ในโหมด Headless, CDP, การกู้คืน HTTP/2 error และการรับ WSS สำเร็จ ตัวอย่างรอบตรวจสอบล่าสุดมี 30 frames, 31 events, dropped 0 และ retry 1 ครั้ง ภายใน uptime 73 วินาที
+
+ผลดังกล่าวเป็นการตรวจสอบเฉพาะรอบ ไม่ใช่การรับรองความเสถียรระยะยาว ความครบถ้วนของข้อมูล หรือการส่งข้อมูลถึง External Client ซึ่งยังไม่ได้ตรวจสอบในรอบนี้
+
 ## โครงสร้างโครงการ
 
 ```text
@@ -188,26 +226,11 @@ tiktok-wss-connector/
 
 ## ข้อจำกัดและการใช้งานอย่างรับผิดชอบ
 
+TikTok อาจปฏิเสธการเข้าถึงหรือไม่เปิด Webcast WSS แม้หน้าเว็บตอบ HTTP 200 ระบบไม่สลับ Headless อัตโนมัติ หากเกิดปัญหาให้ตรวจ PAGE_DIAGNOSTICS และ WSS_TIMEOUT โดยไม่ลองซ้ำถี่เกินไป
+
 Decoder ยังอยู่ในสถานะทดลอง ข้อมูลอาจไม่ครบหรือคลาดเคลื่อนเมื่อ TikTok เปลี่ยน Protocol ไม่ควรใช้เป็นหลักฐานการชำระเงินหรือธุรกรรม ผู้ใช้งานต้องปฏิบัติตามข้อกำหนดของ TikTok และกฎหมายเกี่ยวกับข้อมูลส่วนบุคคล
+
 
 ## License
 
 เผยแพร่ภายใต้ MIT License ดูรายละเอียดใน [LICENSE](LICENSE) สิทธิ์ดังกล่าวครอบคลุมโค้ดของโครงการ ไม่ได้ให้สิทธิ์เหนือบริการ เครื่องหมายการค้า หรือข้อมูลของ TikTok และ Dependency ภายนอกยังอยู่ภายใต้ License ของแต่ละโครงการ
-
-### การตรวจสอบ Headless
-
-หาก HTTP 200 แต่ไม่มี Webcast WSS ให้ตรวจ BROWSER_DIAGNOSTICS, PAGE_DIAGNOSTICS (สถานะวิดีโอ), NETWORK_REQUEST_FAILED, NETWORK_HTTP_ERROR และ classification ใน WSS_TIMEOUT ระบบไม่สลับ Headless อัตโนมัติ และไม่เปลี่ยน WSS Filter การเปรียบเทียบควรใช้ห้องเดียวกันโดยไม่ลองซ้ำถี่เกินไป
-
-### Known limitations — v0.1.0
-
-TikTok อาจตอบ HTTP 403 ในโหมด Headless แม้หน้า LIVE โหลดสำเร็จ ค่าเริ่มต้นยังเป็น true และไม่มีการสลับโหมดอัตโนมัติ Windows/Linux และการติดตั้งจากเครื่องเปล่ายังไม่ผ่านการทดสอบจริง
-
-### Ubuntu 24.04: Chrome CDP startup
-
-หากพบ Chrome CDP not reachable ให้ตรวจ CHROME_STDERR และ Chrome exit code ก่อน ค่า CHROME_STARTUP_TIMEOUT_MS เริ่มต้น 30000 ms. Doctor ตรวจ executable และ missing libraries แต่ไม่ได้เปิด browser จริง. Ubuntu อาจจำกัด user namespace ผ่าน AppArmor; ใช้ Chrome ที่ระบบรองรับหรือให้ผู้ดูแลกำหนด AppArmor profile ที่เหมาะสม ไม่ปิด sandbox หรือ AppArmor ทั้งระบบ. Setup บน Debian/Ubuntu ตรวจ dependencies ของ Chromium เพิ่มเติมแม้พบ browser แล้ว.
-
-Ubuntu/Debian x64: `bash setup.sh` ติดตั้ง Google Chrome Stable จากแพ็กเกจทางการเมื่อยังไม่มี system Chrome และไม่ได้กำหนด CHROME_EXECUTABLE เอง (ต้องใช้ sudo). ระบบเลือก Chrome Stable ก่อน Playwright Chromium. หาก AppArmor ยังปฏิเสธ ให้ผู้ดูแลตรวจ profile ของ Chrome โดยไม่ปิด sandbox. Doctor จะแจ้ง FAIL แบบเชิงป้องกันเมื่อเลือก Playwright Chromium บน Linux ที่จำกัด user namespace; ไม่ใช่ผลทดสอบการเปิด browser จริง.
-
-Navigation: timeout 60 วินาที (NAVIGATION_TIMEOUT_MS), retry สูงสุด 2 ครั้งเฉพาะ HTTP/2 protocol error, timeout และ connection reset/closed/changed โดยรอ 5 และ 10 วินาที. ไม่ retry HTTP 4xx/5xx, DNS หรือ TLS errors. ไม่เปลี่ยน HTTP protocol หรือ sandbox.
-
-Network diagnostics: ERR_ABORTED ของ subresource นับแยกเป็น abortedRequests (ไม่ใช่หลักฐานว่า network เสีย); document failures ยังแจ้งเตือนเสมอ. WSS_STATS และ session summary เก็บ counters รวมทั้ง navigationRetries และ scriptErrors. JavaScript error จากหน้า TikTok ยังรายงานตามจริง ไม่แก้ script ของเว็บไซต์.

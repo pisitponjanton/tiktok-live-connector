@@ -1,6 +1,6 @@
 node_modules/
 .runtime/
-logs/
+/logs/
 data/gifts/catalog.json
 .DS_Store
 
