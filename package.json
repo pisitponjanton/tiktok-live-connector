@@ -15,7 +15,8 @@
     "logs:errors": "node scripts/logs/manage.mjs errors",
     "logs:inspect": "node scripts/logs/manage.mjs inspect",
     "listen": "node examples/listen.mjs",
-    "doctor": "node scripts/doctor.mjs"
+    "doctor": "node scripts/doctor.mjs",
+    "status": "node scripts/status.mjs"
   },
   "dependencies": {
     "ink": "^8.0.0",

@@ -153,11 +153,31 @@ Relay รับการเชื่อมต่อเฉพาะ Loopback ไ�
 | --- | --- |
 | npm run doctor | ตรวจ Node, Browser, Dependency, Port และสิทธิ์เขียน |
 | npm run listen | รับ JSON จาก Relay |
+| npm run status | ตรวจสถานะ Relay และ TikTok WSS แล้วออกทันที |
 | npm run logs:list | แสดงรายการ Session |
 | npm run logs:latest | ดู Session ล่าสุด |
 | npm run logs:summary | ดูสรุป |
 | npm run logs:errors | ดูข้อผิดพลาด |
 | npm run logs:inspect | ตรวจรายละเอียด Log |
+
+### ตรวจสถานะ Connector ในโหมด Silent
+
+เปิด Terminal อีกหน้าหนึ่งในโฟลเดอร์โครงการ แล้วรัน:
+
+```bash
+npm run status
+npm run status -- --json
+```
+
+คำสั่งเชื่อมต่อ Relay ตาม Config เพื่ออ่าน connectorStatus ภายใน 5 วินาที แล้วปิดเฉพาะ Client ตรวจสอบ ไม่เปิดหรือหยุด Connector หลัก
+
+| Exit code | สถานะ |
+| --- | --- |
+| 0 | CONNECTED — Relay ตอบและ TikTok WSS เชื่อมต่อ |
+| 2 | DISCONNECTED — Relay ตอบแต่ TikTok WSS ยังไม่เชื่อมต่อ |
+| 1 | UNAVAILABLE — ไม่สามารถรับสถานะจาก Relay |
+
+ค่า clients รวม Client ที่ใช้ตรวจสถานะด้วย สถานะเป็น snapshot ไม่ใช่การรับรองว่าข้อมูลยังไหลต่อเนื่อง
 
 ## การแก้ไขปัญหา
 
