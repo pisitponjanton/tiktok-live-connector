@@ -8,7 +8,7 @@
 
 โครงการนี้เป็นซอฟต์แวร์ทดลองอิสระ ไม่ใช่ API หรือผลิตภัณฑ์ทางการของ TikTok
 
-## คุณสมบัติ
+## ภาพรวมและคุณสมบัติ
 
 - รับ Comment, Gift, Like, Member, Follow, Share และข้อมูลสถานะ LIVE
 - รองรับ JSON Event Contract v2 และ v1 สำหรับระบบเดิม
@@ -80,7 +80,7 @@ npm ci
 npm run doctor
 ```
 
-## การใช้งาน
+## การใช้งาน CLI
 
 รองรับ Username ทั้งแบบมีและไม่มี @ รวมถึง URL เดิม:
 
@@ -143,9 +143,32 @@ Relay รับการเชื่อมต่อเฉพาะ Loopback ไ�
 | MAX_CLIENTS | 25 | จำนวน Client สูงสุด |
 | WSS_WAIT_TIMEOUT_MS | 60000 | เวลารอ WSS |
 
-ค่าเริ่มต้น CHROME_HEADLESS เป็น true เสมอ หากต้องการแสดงหน้าต่าง Browser ให้แก้เป็น false ในไฟล์ Config ด้วยตนเอง
+ค่าเริ่มต้น `CHROME_HEADLESS: true` ไม่จำเป็นต้องเปิดหน้าต่าง Chrome ด้วยตนเอง หากต้องการแสดงหน้าต่างเพื่อวิเคราะห์ปัญหา ให้แก้เป็น `false` ในไฟล์ Config ระบบไม่สลับโหมดโดยอัตโนมัติ
 
 การตั้งค่า Log อยู่ที่ `src/config/logging.mjs` เวลา Terminal ใช้ UTC+7 ส่วน JSON และไฟล์ Log ใช้ UTC
+
+## วงจรชีวิต Browser Profile และ Process
+
+Connector ใช้ Temporary Chrome Profile เท่านั้น ทั้งโหมด Headless และ Headed โดยไม่ใช้ Profile ส่วนตัวของผู้ใช้หรือ Session จากการรันครั้งก่อน
+
+| ขั้นตอน | พฤติกรรม |
+| --- | --- |
+| เริ่มต้น | เปิด Relay ตรวจ CDP และสร้าง `.runtime/chrome-temp-<pid>-<random>/` ใหม่ |
+| ระหว่างทำงาน | Chrome ใช้ Profile เฉพาะรอบนั้นและปิดเสียง |
+| หยุดตามปกติ | Q ใน Dashboard หรือ Ctrl+C รวมถึง LIVE จบและข้อผิดพลาดที่เข้าสู่ขั้นตอน Cleanup |
+| Cleanup | พยายามปิด Chrome ที่ Connector เปิดขึ้น ตรวจ Process แล้วลบ Profile ก่อนปิด Relay |
+| เริ่มครั้งถัดไป | ตรวจ Profile ตกค้างและ Profile แบบเดิม `.runtime/chrome-profile` ก่อนสร้างใหม่ |
+
+ระบบจะไม่ลบ Profile ที่ตรวจพบว่ามี Process ใช้งานอยู่ หรือ Temporary Profile ที่ PID เจ้าของยังมีชีวิตอยู่ การหยุดแบบบังคับหรือเครื่องดับอาจทำให้ไฟล์ตกค้างได้ การลบไม่ใช่การรับประกันการลบข้อมูลแบบกู้คืนไม่ได้
+
+| Log | ความหมาย |
+| --- | --- |
+| PROFILE_CREATED | สร้าง Temporary Profile แล้ว |
+| PROFILE_REMOVED | ลบ Profile สำเร็จ |
+| PROFILE_CLEANUP_DEFERRED | เลื่อนการลบเพราะพบ Browser ใช้งาน |
+| PROFILE_CLEANUP_FAILED | ลบ Profile ไม่สำเร็จ ต้องตรวจ Process และสิทธิ์เขียน |
+
+ไม่มีตัวเลือกเก็บ Profile ข้ามรอบ และการ Cleanup ไม่ลบ Logs
 
 ## คำสั่งตรวจสอบและ Log
 
@@ -166,7 +189,7 @@ Relay รับการเชื่อมต่อเฉพาะ Loopback ไ�
 
 ```bash
 npm run status
-npm run status -- --json
+npm --silent run status -- --json
 ```
 
 คำสั่งเชื่อมต่อ Relay ตาม Config เพื่ออ่าน connectorStatus ภายใน 5 วินาที แล้วปิดเฉพาะ Client ตรวจสอบ ไม่เปิดหรือหยุด Connector หลัก
@@ -183,7 +206,9 @@ npm run status -- --json
 
 | สถานะ | แนวทาง |
 | --- | --- |
-| ACCESS_DENIED (401/403) | หยุดลองซ้ำและตรวจการเข้าถึง TikTok ผ่าน Browser ปกติ |
+| ACCESS_DENIED (401/403 จากหน้า LIVE) | หยุดลองซ้ำและตรวจการเข้าถึง TikTok ผ่าน Browser ปกติ |
+| NETWORK_HTTP_ERROR (Webcast HTTP 403/429) | ตรวจ Log และสิทธิ์เข้าถึง หยุดลองซ้ำถี่เกินไป ไม่ถือว่าเป็น WSS handshake error โดยอัตโนมัติ |
+| PROFILE_CLEANUP_FAILED | ตรวจ Process ที่ใช้ Profile และสิทธิ์เขียนก่อนลบ |
 | RATE_LIMITED (429) | รอตามข้อจำกัดของบริการก่อนลองใหม่ |
 | LIVE_OFFLINE / LIVE_ENDED | ตรวจสถานะ LIVE |
 | WSS_TIMEOUT | ตรวจ PAGE_DIAGNOSTICS, WSS_DETECTED และ WSS_IGNORED |
@@ -217,6 +242,8 @@ WSS_STATS และ Session Summary เก็บตัวนับ Diagnostics �
 
 ณ วันที่ 7 ธันวาคม 2026 บน Ubuntu 24.04 x64 ยืนยันการเปิด Chrome Stable 158 ในโหมด Headless, CDP, การกู้คืน HTTP/2 error และการรับ WSS สำเร็จ ตัวอย่างรอบตรวจสอบล่าสุดมี 30 frames, 31 events, dropped 0 และ retry 1 ครั้ง ภายใน uptime 73 วินาที
 
+หลังเปลี่ยนเป็น Temporary Profile ผู้ใช้งานรายงานว่าสามารถเชื่อมต่อได้จริง อย่างไรก็ตาม ยังไม่มีหลักฐาน Log ของรอบดังกล่าวในเอกสารนี้ จึงไม่ระบุจำนวน Event, OS หรือผล Cleanup เพิ่มเติม และไม่สรุปว่า Profile เดิมเป็นสาเหตุของ HTTP 403 อย่างแน่นอน
+
 ผลดังกล่าวเป็นการตรวจสอบเฉพาะรอบ ไม่ใช่การรับรองความเสถียรระยะยาว ความครบถ้วนของข้อมูล หรือการส่งข้อมูลถึง External Client ซึ่งยังไม่ได้ตรวจสอบในรอบนี้
 
 ## โครงสร้างโครงการ
@@ -244,17 +271,16 @@ tiktok-wss-connector/
 
 ไม่ควรเผยแพร่ node_modules/, .runtime/ หรือ logs/ เนื่องจากมีข้อมูลเฉพาะเครื่องและ Session
 
+## ความปลอดภัยและความเป็นส่วนตัว
+
+Relay และ CDP จำกัดการเข้าถึงบน Loopback ไม่ควรเปิด Port เหล่านี้สู่เครือข่ายสาธารณะโดยตรง Temporary Profile ไม่ถูกนำกลับมาใช้ในรอบถัดไป แต่ Logs อาจมีข้อมูลผู้ชมและข้อมูลการทำงาน จึงควรจำกัดสิทธิ์เข้าถึงและไม่เผยแพร่ไฟล์ Runtime หรือ Logs โดยไม่ตรวจสอบ
+
 ## ข้อจำกัดและการใช้งานอย่างรับผิดชอบ
 
 TikTok อาจปฏิเสธการเข้าถึงหรือไม่เปิด Webcast WSS แม้หน้าเว็บตอบ HTTP 200 ระบบไม่สลับ Headless อัตโนมัติ หากเกิดปัญหาให้ตรวจ PAGE_DIAGNOSTICS และ WSS_TIMEOUT โดยไม่ลองซ้ำถี่เกินไป
 
 Decoder ยังอยู่ในสถานะทดลอง ข้อมูลอาจไม่ครบหรือคลาดเคลื่อนเมื่อ TikTok เปลี่ยน Protocol ไม่ควรใช้เป็นหลักฐานการชำระเงินหรือธุรกรรม ผู้ใช้งานต้องปฏิบัติตามข้อกำหนดของ TikTok และกฎหมายเกี่ยวกับข้อมูลส่วนบุคคล
 
-
-## License
+## สัญญาอนุญาต (License)
 
 เผยแพร่ภายใต้ MIT License ดูรายละเอียดใน [LICENSE](LICENSE) สิทธิ์ดังกล่าวครอบคลุมโค้ดของโครงการ ไม่ได้ให้สิทธิ์เหนือบริการ เครื่องหมายการค้า หรือข้อมูลของ TikTok และ Dependency ภายนอกยังอยู่ภายใต้ License ของแต่ละโครงการ
-
-### Temporary Chrome Profile
-
-ทุกการ Start สร้าง Profile ใหม่ใน `.runtime/chrome-temp-<pid>-<random>` โดยไม่ใช้ Session เดิม ไม่ว่าจะ Headless หรือ Headed เมื่อหยุดตามปกติหรือเกิด Error ระบบปิด Chrome ก่อนลบ Profile และตรวจล้าง Profile เก่าที่ไม่มี Process ใช้งานเมื่อ Start ครั้งถัดไป หาก Chrome ยังใช้งานอยู่จะเลื่อนการลบเพื่อความปลอดภัย Logs ไม่ถูกลบ และไม่มีการสลับ Headless อัตโนมัติ
