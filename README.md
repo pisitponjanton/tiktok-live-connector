@@ -209,3 +209,5 @@ TikTok อาจตอบ HTTP 403 ในโหมด Headless แม้หน�
 Ubuntu/Debian x64: `bash setup.sh` ติดตั้ง Google Chrome Stable จากแพ็กเกจทางการเมื่อยังไม่มี system Chrome และไม่ได้กำหนด CHROME_EXECUTABLE เอง (ต้องใช้ sudo). ระบบเลือก Chrome Stable ก่อน Playwright Chromium. หาก AppArmor ยังปฏิเสธ ให้ผู้ดูแลตรวจ profile ของ Chrome โดยไม่ปิด sandbox. Doctor จะแจ้ง FAIL แบบเชิงป้องกันเมื่อเลือก Playwright Chromium บน Linux ที่จำกัด user namespace; ไม่ใช่ผลทดสอบการเปิด browser จริง.
 
 Navigation: timeout 60 วินาที (NAVIGATION_TIMEOUT_MS), retry สูงสุด 2 ครั้งเฉพาะ HTTP/2 protocol error, timeout และ connection reset/closed/changed โดยรอ 5 และ 10 วินาที. ไม่ retry HTTP 4xx/5xx, DNS หรือ TLS errors. ไม่เปลี่ยน HTTP protocol หรือ sandbox.
+
+Network diagnostics: ERR_ABORTED ของ subresource นับแยกเป็น abortedRequests (ไม่ใช่หลักฐานว่า network เสีย); document failures ยังแจ้งเตือนเสมอ. WSS_STATS และ session summary เก็บ counters รวมทั้ง navigationRetries และ scriptErrors. JavaScript error จากหน้า TikTok ยังรายงานตามจริง ไม่แก้ script ของเว็บไซต์.

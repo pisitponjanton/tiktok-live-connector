@@ -26,7 +26,7 @@ const logger = createLogger(url.pathname, { settings: {...loggingConfig, console
 let dashboard;
 let navigationStatus;
 let navigating = false;
-const diagnostics = { detected: 0, ignored: 0, frameErrors: 0, scriptErrors: 0, networkFailures: 0, httpFailures: 0 };
+const diagnostics = { detected: 0, ignored: 0, frameErrors: 0, scriptErrors: 0, networkFailures: 0, abortedRequests: 0, httpFailures: 0, navigationRetries: 0 };
 const diagnosticHosts = new Set();
 async function pageDiagnostics() {
   if (!page || page.isClosed()) return;
@@ -221,6 +221,7 @@ async function navigateRoom() {
           failNavigation(navigationStatus >= 400 ? navigationStatus : undefined, e.message);
           return;
         }
+        diagnostics.navigationRetries++;
         const delay = (attempt + 1) * 5000;
         log("WARN","NAVIGATION_RETRY",{category,attempt:attempt+1,delayMs:delay});
         for (let elapsed=0; elapsed<delay && !stopRequested; elapsed+=250) await sleep(250);
@@ -280,10 +281,15 @@ async function main() {
     if (req.isNavigationRequest() && req.frame() === page.mainFrame()) navigationStatus = response.status();
   });
   page.on("requestfailed", request => {
+    const error = request.failure()?.errorText;
+    if (error === "net::ERR_ABORTED" && request.resourceType() !== "document") {
+      diagnostics.abortedRequests++;
+      return;
+    }
     diagnostics.networkFailures++;
-    if (diagnostics.networkFailures <= 10) {
+    if (diagnostics.networkFailures <= 10 || request.resourceType() === "document") {
       let host; try { host = new URL(request.url()).hostname; } catch { host = "unknown"; }
-      log("WARN", "NETWORK_REQUEST_FAILED", {host,resourceType:request.resourceType(),error:request.failure()?.errorText});
+      log("WARN", "NETWORK_REQUEST_FAILED", {host,resourceType:request.resourceType(),error});
     }
   });
   page.on("response", response => {
@@ -296,7 +302,7 @@ async function main() {
   });
   page.on("pageerror", error => {
     diagnostics.scriptErrors++;
-    if (diagnostics.scriptErrors <= 5) log("WARN", "PAGE_SCRIPT_ERROR", { name: error.name });
+    if (diagnostics.scriptErrors <= 5) log("WARN", "PAGE_SCRIPT_ERROR", { name: error.name, source: "page", webcastConnected: state.webcastConnected });
   });
   cdp = await ctx.newCDPSession(page);
   cdp.on("Network.webSocketCreated", (e) => {
@@ -361,7 +367,7 @@ async function main() {
   if (!stopRequested) await refreshRoom();
   if (stopRequested) return;
   if (config.consoleStatsIntervalMs > 0) statsTimer = setInterval(() => {
-    log("INFO", "WSS_STATS", status());
+    log("INFO", "WSS_STATS", { ...status(), ...diagnostics });
   }, config.consoleStatsIntervalMs);
   let checking = false;
   roomTimer = setInterval(async () => {
@@ -423,6 +429,6 @@ try {
     const {sanitize} = await import("../logging/sanitizer.mjs");
     console.log(formatSystem(sanitize({at:new Date().toISOString(),level:finalNotice.level,message:finalNotice.message,...finalNotice.data})));
   }
-  logger.finish({ ...stats, ...state, shutdownReason });
+  logger.finish({ ...stats, ...state, diagnostics: {...diagnostics}, shutdownReason });
   process.exit(process.exitCode || 0);
 }
